@@ -4,7 +4,7 @@
 // To change what counts as OK, edit the two word lists below.
 
 // Bump this whenever the rules below change, so saved results from older rules are thrown away.
-const RULES_VERSION = 20;
+const RULES_VERSION = 23;
 
 // Words are written as small patterns; "[oó]" means "o or ó". Many languages are listed.
 const NATURAL_FIBRES = [
@@ -239,6 +239,73 @@ function splitFibres(pairs) {
   return { fibres, unknownNames };
 }
 
+// Some shops keep the product's composition as data with no "%" anywhere:
+//   "materialComposition":[{"type":"Obermaterial","materials":[{"material":"Wolle","percentage":72,"description":"..."}]}, ...]   (COS)
+// Returns it as parts [{ type, fibres: [{ name, pct }] }], or null. The descriptions are dropped on purpose:
+// "Polyester is made from oil" next to a fibre must not count as a material.
+// Zara: "detailedComposition":{"parts":[{"description":"AUSSEN","areas":[{"description":"HAUPTSTOFF","components":[{"material":"wolle","percentage":"50%"}]}]}, ...]}
+function zaraComposition(raw) {
+  const at = raw.search(/"detailedComposition"\s*:\s*\{/);
+  if (at < 0) return null;
+  const open = raw.indexOf("{", at);
+  let depth = 0, inText = false, end = -1;
+  for (let i = open; i < raw.length && i < open + 40000; i++) {
+    const c = raw[i];
+    if (inText) { if (c === "\\") i++; else if (c === '"') inText = false; }
+    else if (c === '"') inText = true;
+    else if (c === "{") depth++;
+    else if (c === "}" && --depth === 0) { end = i + 1; break; }
+  }
+  if (end < 0) return null;
+  let data;
+  try { data = JSON.parse(raw.slice(open, end)); } catch (e) { return null; }
+  const parts = [];
+  for (const p of data.parts || []) {
+    const areas = (p.areas || []).length ? p.areas.map((a) => ({ type: (p.description || "") + " " + (a.description || ""), list: a.components })) : [{ type: p.description || "", list: p.components }];
+    for (const a of areas) {
+      const fibres = (a.list || []).map((m) => ({ name: String((m && m.material) || "").trim(), pct: parseFloat(m && m.percentage) })).filter((f) => f.name && f.pct > 0);
+      if (fibres.length) parts.push({ type: a.type.trim(), fibres });
+    }
+  }
+  return parts.length ? parts : null;
+}
+// A material list in which one part is left empty (Zara does this for the outer fabric when it has several areas):
+// what is filled in is then often only the lining, and must not be judged as if it were the garment.
+function compositionHasGap(html) {
+  const raw = String(html);
+  return /"propertyID"\s*:\s*"Composition"[^{}]*"value"\s*:\s*""|"value"\s*:\s*""[^{}]*"propertyID"\s*:\s*"Composition"/.test(raw);
+}
+
+function structuredComposition(html) {
+  const raw = String(html).replace(/\\"/g, '"');
+  const zara = zaraComposition(raw);
+  if (zara) return zara;
+  const at = raw.search(/"materialComposition"\s*:\s*\[\s*\{/);
+  if (at < 0) return null;
+  const open = raw.indexOf("[", at);
+  let depth = 0, inText = false, end = -1;
+  for (let i = open; i < raw.length && i < open + 40000; i++) {
+    const c = raw[i];
+    if (inText) { if (c === "\\") i++; else if (c === '"') inText = false; }
+    else if (c === '"') inText = true;
+    else if (c === "[") depth++;
+    else if (c === "]" && --depth === 0) { end = i + 1; break; }
+  }
+  if (end < 0) return null;
+  let data;
+  try { data = JSON.parse(raw.slice(open, end)); } catch (e) { return null; }
+  const parts = [];
+  for (const p of data) {
+    if (!p || !Array.isArray(p.materials)) continue;
+    const fibres = p.materials
+      .map((m) => ({ name: String((m && (m.material || m.name)) || "").trim(), pct: parseFloat(m && m.percentage) }))
+      .filter((f) => f.name && f.pct > 0);
+    if (fibres.length) parts.push({ type: String(p.type || "").trim(), fibres });
+  }
+  return parts.length ? parts : null;
+}
+const structuredText = (parts) => parts.map((p) => "Composition " + p.type + ": " + p.fibres.map((f) => f.pct + "% " + f.name).join(", ") + " .").join(" ");
+
 function pageToText(html) {
   return html
     .replace(/\\u003c/gi, "<").replace(/\\u003e/gi, ">").replace(/\\u0026/gi, "&").replace(/\\"/g, '"')
@@ -457,38 +524,58 @@ function soleCheck(text) {
 // the sole can only turn a good shoe into a bad one, or add a note; it never makes anything good
 // "Vorderblatt aus Lammleder" / "Upper: calf leather" - the outer material written as words, without a percentage
 const OUTER_WORD = new RegExp(
-  "(?<![\\p{L}])(?:vorderblatt|obermaterial|au[sß]+enmaterial|oberstoff|schaft|upper|outer\\s+material|main\\s+material|empeigne|tomaia|bovenwerk|bovenmateriaal|cabedal|parte\\s+superior)" +
+  "(?<![\\p{L}])(?:vorderblatt|obermaterial|hauptmaterial|au[sß]+enmaterial|au[sß]+enseite|au[sß]+en|oberstoff|schaft|upper|outer\\s+material|main\\s+material|material|materiale|empeigne|tomaia|bovenwerk|bovenmateriaal|hoofdmateriaal|cabedal|parte\\s+superior)" +
   "\\s*(?:aus|of|in|de|en|di|van|:|-|–)?\\s*(?:aus|of|in)?\\s*([\\p{L}][\\p{L}\\p{M}-]{2,})|(?:겉감|表地|鞋面|アッパー)\\s*[:：]?\\s*([\\p{L}\\p{M}]{1,12})",
   "giu"
 );
+// What the page says the outside is made of, in words: { kind: "natural" | "plastic", word } or null.
+// Plastic wins when both are mentioned (a plastic shell must never pass because of a natural word elsewhere).
+const PLASTIC_WORD = /^(?:kunststoff\p{L}*|synthet\p{L}*|plastic\p{L}*|plastik\p{L}*)$/iu;
 function outerFrom(text) {
   OUTER_WORD.lastIndex = 0;
-  let m, n = 0;
-  while ((m = OUTER_WORD.exec(text)) && n++ < 12) {
+  let m, n = 0, natural = "";
+  while ((m = OUTER_WORD.exec(text)) && n++ < 60) {
     const w = (m[1] || m[2] || "").toLowerCase();
-    if (w && wordMatches(NATURAL_FIBRES, w)) return w.charAt(0).toUpperCase() + w.slice(1);
+    if (!w) continue;
+    if (wordMatches(PLASTIC_FIBRES, w) || PLASTIC_WORD.test(w)) return { kind: "plastic", word: w.charAt(0).toUpperCase() + w.slice(1) };
+    if (!natural && wordMatches(NATURAL_FIBRES, w)) natural = w.charAt(0).toUpperCase() + w.slice(1);
   }
-  return "";
+  return natural ? { kind: "natural", word: natural } : null;
 }
 
 function classifyPage(html) {
   const text = pageToText(html);
-  const r = classifyText(text);
+  const parts = structuredComposition(html);
+  if (!parts && compositionHasGap(html)) return { verdict: "unknown", fibres: [], reason: "Material list is incomplete", strong: false };
+  let r = parts ? classifyText(structuredText(parts)) : classifyText(text);
   if (r.verdict !== "ok") return r;
-  // only the lining was found as a list: the label should say what the outside is made of, and the lining goes in the card
+  if (parts) r.certs = certsNear(text, Math.max(0, text.search(/materialComposition/)));
+  // only the lining was found as a list: the label should say what the outside is made of, and the lining goes in the card.
+  // If the page does not say what the outside is made of, the lining says nothing about the item: "not readable", never the lining's label.
+  let outsideUnknown = false;
   if (r.liningOnly) {
     const outer = outerFrom(text);
+    if (outer && outer.kind === "plastic") return { verdict: "bad", fibres: r.fibres, reason: outer.word, strong: r.strong };
     if (outer) {
       r.lining = r.reason;
-      r.reason = outer;
+      r.reason = outer.word;
       const k = knowledge();
-      r.fibreKeys = k && k.fibreKey(outer.toLowerCase()) ? [k.fibreKey(outer.toLowerCase())] : [];
-    }
+      r.fibreKeys = k && k.fibreKey(outer.word.toLowerCase()) ? [k.fibreKey(outer.word.toLowerCase())] : [];
+    } else outsideUnknown = true;
   }
   const s = soleCheck(text);
   if (s.kind === "plastic") return { verdict: "bad", fibres: r.fibres, reason: s.word, strong: r.strong };
+  if (outsideUnknown) return { verdict: "unknown", fibres: r.fibres, reason: "Only the lining is listed", strong: r.strong, lining: r.reason };
   if (s.kind === "rubber") r.note = "soleRubber";
   return r;
 }
 
-if (typeof module !== "undefined") module.exports = { classifyPage, extractFibres, soleCheck, materialsPresent, STRONG_KEYWORDS, RULES_VERSION };
+// Instead of a page, a shop can answer "first show that you are not a robot", often with status 200.
+// That is a no like a 403: stop asking, and never open such a page in the background (its script would try the check).
+// These pages are small; a normal shop page may load the same companies' scripts, so size matters.
+function isBotCheck(html) {
+  const h = String(html || "");
+  return h.length < 80000 && /id="sec-if-cpt-container"|class="behavioral-content"|_cf_chl_opt|captcha-delivery\.com|id="px-captcha"/.test(h);
+}
+
+if (typeof module !== "undefined") module.exports = { isBotCheck, classifyPage, structuredComposition, extractFibres, soleCheck, materialsPresent, STRONG_KEYWORDS, RULES_VERSION };

@@ -10,8 +10,11 @@ const MIN_TILES = 4;           // fewer similar product tiles than this = not a 
 const CACHE_DAYS = 14;          // remember results this long (instant on the next visit)
 const CACHE_MAX = 4000;
 const CACHE_KEY = "sffCache";
-const FLUSH_MS = 200;           // show results in small batches, not one by one
-const STREAM_HIT = new RegExp("(?:" + KEYWORDS.join("|") + ")[^%％]{0,3000}\\d\\s*[%％]", "iu");
+const FLUSH_MS = 80;            // show results in small batches, not one by one
+const FAR_AHEAD = 12;           // when nothing near the screen is waiting, read ahead up to this many screens further down ...
+const FAR_PARALLEL = 3;         // ... but only a few at a time, so a shop is not asked for much more than a scrolling visitor would ask
+const UNKNOWN_HOURS = 6;        // "could not be read" is remembered only this long (the shop may fix its page, or it was still building)
+const STREAM_HIT = new RegExp('"materialComposition"\\s*:\\s*\\[\\s*\\{|(?:' + KEYWORDS.join("|") + ")[^%％]{0,3000}\\d\\s*[%％]", "iu");
 const STREAM_EXTRA = 10000;     // keep reading this many characters past the list, then stop
 const DEEP_PARALLEL = 4;        // hidden frames open at once (for shops that build pages with JavaScript)
 const DEEP_TIMEOUT = 8000;      // give a page this long (ms) to build itself
@@ -30,7 +33,7 @@ const queue = [];               // jobs waiting: {key, href, cards:Set}
 const inflight = new Map();     // jobs being read right now: key -> job
 let idleFar = false;            // nothing left to do except products far below the screen
 const ready = [];               // finished jobs waiting to be shown
-let running = 0;
+let running = 0, nearRunning = 0;
 let scanTimer = null, flushTimer = null, saveTimer = null;
 let currentKeys = [];           // products on the page right now
 const failed = new Set();       // products we could not load (counted as finished, retried on a later scan)
@@ -113,8 +116,20 @@ function overlaysPicture(a) {
   return r.width >= 150 && r.height >= 150 && tileShowsPrice(a);   // its picture has not loaded yet (lazy loading), but this is a big link in a box with a price
 }
 
+// Some shops lay their list out like a magazine (COS): pictures of different sizes, the link next to the picture
+// instead of around it, and no regular grid. They do say what a product card is, so that is used when the usual ways fail.
+const CARD_MARK = '[data-testid*="product-card" i], [data-testid*="product-tile" i], [data-test*="product-card" i]';
+function markedCard(a) {
+  const card = a.closest(CARD_MARK);
+  if (!card || !card.querySelector("img")) return null;
+  const r = card.getBoundingClientRect();
+  if (r.width < 100 || r.height < 100) return null;               // the hidden phone version of the same card, or a part of a card
+  const paths = new Set([...card.querySelectorAll("a[href]")].filter((x) => PRODUCT_HINT.test(x.pathname)).map((x) => x.pathname));
+  return paths.size === 1 ? card : null;                          // exactly one product in it
+}
+
 function productKey(a) {
-  if (!a.querySelector("img, picture") && !overlaysPicture(a)) return null;
+  if (!a.querySelector("img, picture") && !overlaysPicture(a) && !markedCard(a)) return null;
   if (a.closest("header, nav, footer")) return null;
   let url;
   try { url = new URL(a.href, location.href); } catch (e) { return null; }
@@ -235,7 +250,8 @@ function findCards() {
   const tiles = new Map();                       // tile element -> its product links
   const banners = [];                            // big "featured product" pictures that stand alone in the list (COS): only used once the page is a list
   links.forEach((l) => {
-    const el = tileFor(l.a, l.p, linkSet, links, keyOf);
+    let el = tileFor(l.a, l.p, linkSet, links, keyOf);
+    if (!el || tileProblem(el)) el = markedCard(l.a) || el;
     if (!el) {
       const r = l.a.getBoundingClientRect();
       if (STRICT_PRODUCT.test(l.a.pathname) && r.width >= 300 && r.height >= 300 && tileShowsPrice(l.a) && !tileProblem(l.a)) banners.push(l);
@@ -422,13 +438,13 @@ function updatePill() {
 // ---------- reading product pages ----------
 
 function loadStore(cb) {
-  chrome.storage.local.get([CACHE_KEY, "enabled", "hideUnverified", "sffDeepHosts", "offHosts", "forceHosts", "sffPaused"], (d) => {
+  chrome.storage.local.get([CACHE_KEY, "enabled", "hideUnverified", "labelOnly", "sffDeepHosts2", "offHosts", "forceHosts", "sffPaused"], (d) => {
     const until = (d.sffPaused || {})[location.host] || 0;
     if (until > Date.now()) { pausedUntil = until; clearTimeout(pauseTimer); pauseTimer = setTimeout(() => { blockHits = 0; pausedUntil = 0; scan(); }, until - Date.now() + 500); }
     store = d[CACHE_KEY] || {};
     offHosts = d.offHosts || {};
     forceHosts = d.forceHosts || {};
-    deepHosts = d.sffDeepHosts || {};
+    deepHosts = d.sffDeepHosts2 || {};
     hideUnknown = d.hideUnverified !== false;
     labelOnly = d.labelOnly === true;
     cb(d.enabled);
@@ -440,7 +456,8 @@ function saveStoreSoon() {
   saveTimer = setTimeout(() => {
     if (inPrivateWindow()) return;
     const cutoff = Date.now() - CACHE_DAYS * 864e5;
-    let entries = Object.entries(store).filter(([, e]) => e.t > cutoff && e.ver === RULES_VERSION);
+    const cutoffUnknown = Date.now() - UNKNOWN_HOURS * 36e5;
+    let entries = Object.entries(store).filter(([, e]) => e.t > (e.v === "unknown" ? cutoffUnknown : cutoff) && e.ver === RULES_VERSION);
     if (entries.length > CACHE_MAX) entries = entries.sort((a, b) => b[1].t - a[1].t).slice(0, CACHE_MAX);
     store = Object.fromEntries(entries);
     chrome.storage.local.set({ [CACHE_KEY]: store });
@@ -450,7 +467,7 @@ function saveStoreSoon() {
 function remembered(key) {
   if (memory.has(key)) return memory.get(key);
   const e = store[key];
-  if (e && e.ver === RULES_VERSION && Date.now() - e.t < CACHE_DAYS * 864e5) {
+  if (e && e.ver === RULES_VERSION && Date.now() - e.t < (e.v === "unknown" ? UNKNOWN_HOURS * 36e5 : CACHE_DAYS * 864e5)) {
     const r = { verdict: e.v, reason: e.r, certs: e.c || [], fibreKeys: e.k || [], note: e.n || "", lining: e.l || "" };
     memory.set(key, r);
     return r;
@@ -460,10 +477,11 @@ function remembered(key) {
 
 // Reads the page as it arrives and stops as soon as the material list is
 // in, so we download a small part of each page instead of all of it.
-async function readAndClassify(href) {
-  const res = await fetch(href, { credentials: "include" });
+async function readAndClassify(href, far) {
+  // what is on the screen comes first; reading ahead must not get in the way of the shop's own pictures
+  const res = await fetch(href, { credentials: "include", priority: far ? "low" : "high" });
   if (!res.ok) throw new Error("HTTP " + res.status);
-  if (!res.body || !res.body.getReader) return withPresence(await res.text());
+  if (!res.body || !res.body.getReader) return withPresence(notBotCheck(await res.text()));
   const reader = res.body.getReader();
   const decoder = new TextDecoder();
   let html = "", hit = -1, tried = false;
@@ -481,7 +499,12 @@ async function readAndClassify(href) {
       if (early.verdict !== "unknown") { reader.cancel(); return early; }
     }
   }
-  return withPresence(html);
+  return withPresence(notBotCheck(html));
+}
+
+function notBotCheck(html) {
+  if (isBotCheck(html)) { pauseShop(); throw new Error("HTTP 429"); }   // one is enough: the shop wants us to stop
+  return html;
 }
 
 // "No list found" although the downloaded page does have a material text: waiting for the page to build itself won't help
@@ -509,6 +532,7 @@ function deepRelease() {
 
 async function renderAndClassify(href) {
   await deepSlot();
+  if (isPaused()) { deepRelease(); throw new Error("HTTP 429"); }
   const frame = document.createElement("iframe");
   frame.setAttribute("aria-hidden", "true");
   frame.tabIndex = -1;
@@ -522,6 +546,7 @@ async function renderAndClassify(href) {
       let html;
       try { html = frame.contentDocument && frame.contentDocument.documentElement.outerHTML; }
       catch (e) { return { verdict: "unknown", reason: "Page cannot be opened in the background" }; }
+      if (html) notBotCheck(html);                           // the frame is removed at once, before its check can run on
       if (!html || html.length < 5000) continue;            // still blank
       if (STREAM_HIT.test(html)) {
         const r = classifyPage(html);
@@ -542,6 +567,7 @@ async function check(job) {
   failed.delete(job.key);
   const known = remembered(job.key);
   if (known) return known;
+  if (isPaused()) return { verdict: "unknown", reason: "Shop is limiting access", blocked: true };
   const started = Date.now();
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
@@ -549,7 +575,7 @@ async function check(job) {
       if (deepHosts[location.host]) {
         result = await renderAndClassify(job.href);            // this shop is known to need it
       } else {
-        result = await readAndClassify(job.href);
+        result = await readAndClassify(job.href, job.far);
         let viaDeep = false;
         if (noList(result) && !result.present) {
           staticMisses++;
@@ -561,7 +587,7 @@ async function check(job) {
             result = await renderAndClassify(job.href);
             if (staticMisses >= 3 && staticHits === 0) {        // every product so far: remember for this shop
               deepHosts[location.host] = Date.now();
-              if (!inPrivateWindow()) chrome.storage.local.set({ sffDeepHosts: deepHosts });
+              if (!inPrivateWindow()) chrome.storage.local.set({ sffDeepHosts2: deepHosts });
             }
           }
         }
@@ -573,7 +599,8 @@ async function check(job) {
       }
       memory.set(job.key, result);
       if (result.verdict !== "unknown") blockHits = 0;           // the shop answers again
-      if (result.verdict !== "unknown") {
+      const cleanUnknown = result.verdict === "unknown" && !result.blocked && !/^(Could not load|Shop is limiting|Page cannot be opened)/.test(result.reason || "");
+      if (result.verdict !== "unknown" || cleanUnknown) {
         store[job.key] = { v: result.verdict, r: result.reason, c: result.certs || [], k: result.fibreKeys || [], n: result.note || "", l: result.lining || "", t: Date.now(), ver: RULES_VERSION };
         saveStoreSoon();
       }
@@ -597,39 +624,51 @@ async function check(job) {
   return result;
 }
 
-// closest to the top of the screen first, so what you look at is checked first
-function takeNext() {
+// closest to the top of the screen first, so what you look at is checked first.
+// far = nothing near is waiting: take the next product further down the page (reading ahead, so it is ready when you scroll there)
+function takeNext(far) {
   let best = -1, bestScore = Infinity;
-  const n = Math.min(queue.length, 300);
+  const n = Math.min(queue.length, 300), vh = window.innerHeight;
   for (let i = 0; i < n; i++) {
     const c = [...queue[i].cards][0];
-    if (!c || !c.isConnected) { queue.splice(i, 1); return takeNext(); }      // the tile is gone from the page
+    if (!c || !c.isConnected) { queue.splice(i, 1); return takeNext(far); }   // the tile is gone from the page
     const top = c.getBoundingClientRect().top;
-    const near = top < window.innerHeight * LOOKAHEAD && top > -window.innerHeight * 2;
-    if (!near) continue;                                                      // far away: later, when you scroll there
+    const near = top < vh * LOOKAHEAD && top > -vh * 2;
+    if (far ? near || top < 0 || top > vh * FAR_AHEAD : !near) continue;
     const score = top < -200 ? 1e6 - top : Math.abs(top);
     if (score < bestScore) { bestScore = score; best = i; }
   }
-  return best < 0 ? null : queue.splice(best, 1)[0];
+  if (best < 0) return null;
+  const job = queue.splice(best, 1)[0];
+  job.far = !!far;
+  return job;
 }
 
 function pump() {
+  if (globalThis.sffFinding) { clearTimeout(globalThis.sffFindWait); globalThis.sffFindWait = setTimeout(pump, 1500); return; }   // "find for me" is reading this shop: one stream of requests at a time
   if (isPaused()) return;
   const wasIdle = idleFar;
-  idleFar = false;
+  let noNear = false;
   while (enabled && running < MAX_PARALLEL && queue.length) {
-    const job = takeNext();
-    if (!job) { idleFar = running === 0; break; }
+    let job = takeNext(false);
+    if (!job) {
+      noNear = true;
+      if (running < FAR_PARALLEL && !document.hidden) job = takeNext(true);
+      if (!job) break;
+    }
     running++;
+    if (!job.far) nearRunning++;
     inflight.set(job.key, job);
     check(job).then((r) => {
       running--;
+      if (!job.far) nearRunning--;
       inflight.delete(job.key);
       ready.push({ job, r });
       if (!flushTimer) flushTimer = setTimeout(flush, FLUSH_MS);
       pump();
     });
   }
+  idleFar = noNear && nearRunning === 0;       // only products far below the screen are left (they are read quietly in the background)
   if (idleFar !== wasIdle) updatePill();
 }
 
@@ -637,12 +676,13 @@ function pump() {
 function flush() {
   flushTimer = null;
   const batch = ready.splice(0);
-  requestAnimationFrame(() => {
+  const apply = () => {
     if (pageKind === "off" || pageKind === "other") return;       // results that arrive after switching off are dropped
     batch.forEach(({ job, r }) => job.cards.forEach((c) => mark(c, r.verdict, r.reason, r)));
     updatePill();
     pump();           // hidden tiles close gaps: products further down may now be within reach
-  });
+  };
+  if (document.hidden) apply(); else requestAnimationFrame(apply);   // a tab in the background draws no frames: do not wait for one
 }
 
 // ---------- is this a shop at all? ----------
@@ -719,8 +759,10 @@ function productNames(found) {
 async function probeClothing(found, address) {
   if (probingPage === address) return;
   probingPage = address;
-  const hrefs = [...found.values()].slice(0, 8).map((v) => v.href);
+  const first = [...found.entries()].slice(0, 8);
+  const hrefs = first.map(([, v]) => v.href);
   const results = await Promise.all(hrefs.map((h) => readAndClassify(h).catch(() => null)));
+  results.forEach((r, i) => { if (r && r.verdict !== "unknown" && !memory.has(first[i][0])) memory.set(first[i][0], r); });   // already read: no second download
   const readable = results.filter((r) => r && (r.verdict !== "unknown" || (r.fibres && r.fibres.length))).length;
   kindByPage.set(address, readable >= Math.min(3, hrefs.length) ? "clothing" : "other");
   probingPage = null;
@@ -738,8 +780,10 @@ function shopAndCards() {
   return found;
 }
 
+let lastScanAt = 0;
 function scan() {
   if (!enabled) return;
+  lastScanAt = Date.now();
   diag.scans++;
   diag.scanTimes.push(Date.now());
   if (diag.scanTimes.length > 40) diag.scanTimes.shift();
@@ -844,22 +888,23 @@ new MutationObserver((records) => {
   // on a page that keeps changing all the time, slow down again so we do not eat the processor
   const now = Date.now();
   const restless = diag.scanTimes.filter((t) => now - t < 3000).length >= 12;
+  const settle = () => { scan(); scanTimer = setTimeout(scan, 400); };   // look, and again when layout and pictures have settled
   if (restless) scanTimer = setTimeout(scan, 400);
-  else {
-    scan();                                    // look at once, before the browser paints the new tiles ...
-    scanTimer = setTimeout(scan, 400);         // ... and again when layout and pictures have settled
-  }
+  else if (now - lastScanAt >= 120) settle();  // look at once, before the browser paints the new tiles ...
+  else scanTimer = setTimeout(settle, 120);    // ... but not more than once per 120 ms: a page that changes in many small steps would stutter
 }).observe(document.documentElement, { childList: true, subtree: true });
 
-let scrollTimer = null;
+let scrollTimer = null, scrollLast = 0;
 window.addEventListener("scroll", () => {
   clearTimeout(scrollTimer);
-  scrollTimer = setTimeout(() => { if (enabled && queue.length) pump(); }, 120);
+  const go = () => { scrollLast = Date.now(); if (enabled && queue.length) pump(); };
+  if (Date.now() - scrollLast >= 100) go();    // while scrolling: every 100 ms, so tiles are being read before you stop
+  else scrollTimer = setTimeout(go, 100);
 }, { passive: true });
 
 loadStore(setEnabled);
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
-  if (msg && msg.type === "sff-status") respond({ host: location.host, kind: pageKind, off: !!offHosts[location.host], forced: !!forceHosts[location.host] });
+  if (msg && msg.type === "sff-status") respond({ host: location.host, shop: siteIsShop(), kind: pageKind, off: !!offHosts[location.host], forced: !!forceHosts[location.host] });
   if (msg && msg.type === "sff-report") respond(buildReport());
 });
 

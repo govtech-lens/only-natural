@@ -1,0 +1,16 @@
+# operating system
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# editors
+.vscode/
+.idea/
+
+# dependencies and test output
+node_modules/
+*.log
+
+# local test copies
+ext-copy*/
+debug-build/

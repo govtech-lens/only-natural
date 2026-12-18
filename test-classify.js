@@ -1,5 +1,24 @@
 // Run with:  node test-classify.js   (checks the material reader)
-const { classifyPage } = require("./classify.js");
+const { classifyPage, isBotCheck } = require("./classify.js");
+{
+  const prop = (name, value) => ({ "@type": "PropertyValue", name, propertyID: "Composition", value });
+  const early = '<html><script type="application/ld+json">' + JSON.stringify({ additionalProperty: [prop("AUSSEN", ""), prop("FUTTER", "100% viskose")] }) + "</script>";
+  const c = (material, p) => ({ material, percentage: p + "%" });
+  const data = (outer) => "<script>x = " + JSON.stringify({ detailedComposition: { parts: [{ description: "AUSSEN", areas: [{ description: "HAUPTSTOFF", components: outer }], components: [] }, { description: "FUTTER", areas: [], components: [c("viskose", 100)] }] } }) + "</script>";
+  const is = (name, html, verdict) => { const r = classifyPage(html); console.log((r.verdict === verdict ? "PASS " : "FAIL ") + "Zara: " + name + " -> " + r.verdict + " " + r.reason); };
+  is("outer fabric left empty, only the lining so far", early, "unknown");
+  is("the outer fabric, further down, has polyester", early + data([c("wolle", 50), c("polyester", 50)]), "bad");
+  is("the outer fabric, further down, is wool", early + data([c("wolle", 100)]), "ok");
+}
+for (const [name, html, yes] of [
+  ["Akamai", '<html><body><div id="sec-if-cpt-container"><div class="behavioral-content"></div></div></body></html>', true],
+  ["Cloudflare", "<html><title>Just a moment...</title><script>window._cf_chl_opt={}</script></html>", true],
+  ["DataDome", '<html><script src="https://ct.captcha-delivery.com/c.js"></script></html>', true],
+  ["PerimeterX", '<html><div id="px-captcha"></div></html>', true],
+  ["normal page", "<html><title>Mantel</title><p>100% Wolle</p></html>", false],
+  ["normal page with Cloudflare's everyday script", '<html><script src="/cdn-cgi/challenge-platform/scripts/jsd/main.js"></script></html>', false],
+  ["big page that mentions a captcha service", "<html>captcha-delivery.com" + "x".repeat(90000), false],
+]) console.log((isBotCheck(html) === yes ? "PASS " : "FAIL ") + "robot check: " + name);
 const cases = [
   ["acetate lining", "<h3>Composition</h3> Shell: 100% wool. Lining: 100% acetate", "ok"],
   ["triacetate+viscose", "<div>Material: 60% Triacetate, 40% Viskose</div>", "ok"],
@@ -179,4 +198,31 @@ const cosJson = (shell, lining) => '<script>{"composition":[{"materials":[{"name
   chk("Category 't-shirts-and-polos' is not a product address", !hint.test("/en/men/tops/t-shirts-and-polos"));
   chk("Product address '/t/air-max' still counts", hint.test("/t/air-max-90-shoes"));
   chk("Product address '/products/E123456-000/00' still counts", hint.test("/de/de/products/E475306-000/00"));
+}
+
+// ---- only the lining has a percentage list (Intrend leather gloves: outside leather, lining wool) ----
+{
+  const lin = (n, html, verdict, label) => {
+    const r = classifyPage(html);
+    chk("Lining only: " + n + " -> " + r.verdict + " " + r.reason, r.verdict === verdict && (label === undefined || r.reason === label));
+  };
+  lin("outside written as 'Material: Leder', lining wool", "Material: Leder. Futter: 100% Wolle. Pflege", "ok", "Leder");
+  lin("outside 'Hauptmaterial: Leder'", "Hauptmaterial: Leder; Futter: 100% Wolle", "ok", "Leder");
+  lin("outside 'Material: Lammleder - Futter: Wolle 100%'", "Material: Lammleder - Futter: Wolle 100% Hergestellt in Italien", "ok", "Lammleder");
+  lin("outside not stated: the lining must not become the label", "Lederhandschuhe mit Spange Futter: 100% Wolle", "unknown");
+  lin("plastic outside, wool lining", "Material: Polyester. Futter: 100% Wolle. Pflege", "bad");
+  lin("outside 'Kunststoff', wool lining", "Obermaterial: Kunststoff; Futter: 100% Wolle", "bad");
+}
+
+// ---- composition stored as data, "type" first and no % anywhere (COS since 2026) ----
+{
+  const m = (name, pct) => ({ material: name, percentage: pct, description: name + " ist eine Faser. Polyester ist eine Kunstfaser, die aus Erdöl hergestellt wird.", certificate: null });
+  const page = (parts) => '<html><script>{"a":1,"materialComposition":' + JSON.stringify(parts) + ',"b":2}</script></html>';
+  const cos = (n, parts, verdict) => { const r = classifyPage(page(parts)); chk("COS data: " + n + " -> " + r.verdict + " " + r.reason, r.verdict === verdict); };
+  const viscose = { type: "Futter", materials: [m("Viskose", 100)] };
+  cos("100% wool", [{ type: "Obermaterial", materials: [m("Wolle", 100)] }], "ok");
+  cos("100% wool, viscose lining", [{ type: "Obermaterial", materials: [m("Wolle", 100)] }, viscose], "ok");
+  cos("60% wool 40% lyocell", [{ type: "Obermaterial", materials: [m("Wolle", 60), m("Lyocell", 40)] }], "ok");
+  cos("95% wool 5% polyamide", [{ type: "Obermaterial", materials: [m("Wolle", 95), m("Polyamid", 5)] }, viscose], "bad");
+  cos("72% wool 24% polyester and more", [{ type: "Obermaterial", materials: [m("Wolle", 72), m("Polyester", 24), m("Polyamid", 2), m("Polyacryl", 1), m("Viskose", 1)] }, viscose], "bad");
 }

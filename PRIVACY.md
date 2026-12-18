@@ -8,6 +8,7 @@ Last updated: November 2026
 
 - It only acts on online shopping pages that list clothing. On every other page it does nothing.
 - To find a product's material list, it loads that product's page from **the same shop you are already visiting** (the same request your browser would make if you opened the product). In some shops it opens the page in a hidden frame inside the current tab to let the shop's own scripts build it. These requests go only to that shop's website. They do not go to the developer or to any third party.
+- When you ask it to find something ("wool coat under 300"), it also loads that shop's menu and category pages, again only from that shop. What you typed is interpreted on your device. What it read about products for a search (name, materials, colour, price, description and picture address) is remembered on your device for up to 7 days, and the shop's product lists for that kind of clothing for 30 minutes (not in private windows). If it has to open the shop first, the sentence is kept in the extension's storage for a moment and deleted as soon as the shop page has read it.
 - It reads the material text (for example "80% cotton, 20% polyamide") and certification words from those pages, and uses them to show or hide products and to display labels.
 
 ## What is stored, and where

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Only Natural",
-  "version": "1.27",
+  "version": "1.38",
   "description": "One button: show only clothes made from natural, non-plastic materials (wool, cashmere, lyocell, cotton, linen...).",
   "browser_specific_settings": {
     "gecko": {
@@ -56,7 +56,9 @@
         "classify.js",
         "clothing.js",
         "card.js",
-        "content.js"
+        "content.js",
+        "goal.js",
+        "finder.js"
       ],
       "css": [
         "style.css"
