@@ -47,6 +47,8 @@ You don't need any expert knowledge to use it. You learn while you shop.
 
 Filtering a list still means scrolling through what the shop shows first. So you can also **say what you want**, and the extension goes through the shop's own category pages and reads the materials for you.
 
+!["Find for me": a sentence, what the extension understood, and the results sorted by how well they fit. Illustration with example products.](docs/find.png)
+
 - **Type a sentence** in the popup, for example "black wool coat under 300", "100% wool or cashmere cardigan, women" or "hoodie without plastic". Search from the shop you are on, or name the shop in the sentence ("Zara에서 …").
 - **Works on COS, ARKET, Uniqlo, Zara and Zalando.** Results are sorted into: fits everything, fits but a bit over your price, plastic mixed in, and "it is in there, but less than you asked for".
 - **Understands** price, colour, women/men, details (belt, hood, oversized …), many garment types (coats, jackets, knitwear, cardigans, tops, shirts, trousers, jeans, dresses, skirts, scarves, puffer jackets, parkas, hoodies, fleece, vests, shorts, turtlenecks), "wool or cashmere", "black or grey", "100% wool" and "without plastic".
