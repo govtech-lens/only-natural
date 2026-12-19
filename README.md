@@ -1,7 +1,7 @@
 # Only Natural
 
 **Shop for natural materials without opening a single product page.**
-A browser extension (Chrome, Edge and Firefox) that shows only clothing made from natural-origin materials, with a short label and plain-language certification info. It can also **find** such clothing for you: type "black wool coat under 300" and it looks through the shop.
+A browser extension (Chrome, Edge and Firefox) that shows only clothing made from natural-origin materials, with a short label and plain-language certification info. Two ways to use it: **browse** a shop and see a material label on every item, or **ask**: type "black wool coat under 300" and it finds such clothing for you.
 
 ![Product list without and with Only Natural. Illustration with example products.](docs/before-after.png)
 
@@ -43,11 +43,11 @@ Switch it on and the list page shows only items made purely from natural-origin 
 
 You don't need any expert knowledge to use it. You learn while you shop.
 
-## Find for me (new in 1.30, widened up to 1.38)
+## Ask and it finds (new in 1.30, widened up to 1.38)
 
 Filtering a list still means scrolling through what the shop shows first. So you can also **say what you want**, and the extension goes through the shop's own category pages and reads the materials for you.
 
-!["Find for me": a sentence, what the extension understood, and the results sorted by how well they fit. Illustration with example products.](docs/find.png)
+!["Ask and it finds": a sentence, what the extension understood, and the results sorted by how well they fit. Illustration with example products.](docs/find.png)
 
 - **Type a sentence** in the popup, for example "black wool coat under 300", "100% wool or cashmere cardigan, women" or "hoodie without plastic". Search from the shop you are on, or name the shop in the sentence ("Zara에서 …").
 - **Works on COS, ARKET, Uniqlo, Zara and Zalando.** Results are sorted into: fits everything, fits but a bit over your price, plastic mixed in, and "it is in there, but less than you asked for".
@@ -92,7 +92,7 @@ When a shop blocks the extension, it pauses and says so in the bubble, instead o
 **7. The values are mine, and I say so.**
 I prefer 100% modal over 80% modal + 20% polyamide because of comfort and feel, so I filter out blends. That is a value judgment, not a neutral fact. Some people wear nylon blends for longer because they are tougher, and a longer life can mean a lower footprint. I follow the lever that makes me wear things longest, which is material choice. Someone with other priorities, such as recyclability or the lowest carbon, might choose differently. The tool reflects my preference openly and does not claim to be neutral.
 
-**8. "Find for me" uses plain rules, not AI.**
+**8. "Ask and it finds" uses plain rules, not AI.**
 A language model could read looser sentences, but it would need a server or a key, and what someone types about shopping would leave their browser. I chose word lists and simple rules that run on the device. The price is that unusual wording is not understood, so the panel says what it did not understand and offers close words instead of guessing silently.
 
 **9. Search never goes around a shop.**
@@ -159,7 +159,7 @@ On those 63 shops, it kept 379 of 1,431 tested products.
 - **Shops with bot protection.** Some shops restrict access when they see many quick requests. If a shop refuses three requests, the extension pauses for 10 minutes, leaves the page untouched and says so in the bubble. It does not try to get around such protections.
 - **Tiles without product links.** Some shops draw products that are not real links, so there is no product page to read. Those shops will not work, except where I added a special case.
 - **Shops that reuse their tiles.** On some pages, hiding one product makes the list move. The extension then hides tiles by making them invisible, which can leave blank spaces. Big photo carousels without product links cannot be labelled.
-- **"Find for me" is only as good as the shop's own pages.** It covers five shops, reads at most a limited number of garments per press ("look further" continues), and Uniqlo shows only the first part of long lists.
+- **"Ask and it finds" is only as good as the shop's own pages.** It covers five shops, reads at most a limited number of garments per press ("look further" continues), and Uniqlo shows only the first part of long lists.
 - It understands words from lists I wrote. Sentences far from them are not understood, and it says so.
 - Translations were written by me with AI help and haven't been reviewed by native speakers.
 - The most important rule isn't in the tool: **wear things for a long time and take care of them.** Even low-footprint items are still consumption.
@@ -187,7 +187,7 @@ Click the extension icon on the problem page and use **Something wrong? Copy rep
 
 ## How it works (short)
 
-The extension reads the materials from each product page, in the background. When you use "find for me", the sentence is turned into a garment type, materials, colour, price and so on by word lists, the shop's menu is searched for matching categories, and the products are read and sorted the same way. It understands percentages, main fabric vs lining, word-only lists ("upper: calf leather; lining: lambskin"), certification words and soles. Then it hides or labels each item. Texts are written in 10 languages.
+The extension reads the materials from each product page, in the background. When you use "ask and it finds", the sentence is turned into a garment type, materials, colour, price and so on by word lists, the shop's menu is searched for matching categories, and the products are read and sorted the same way. It understands percentages, main fabric vs lining, word-only lists ("upper: calf leather; lining: lambskin"), certification words and soles. Then it hides or labels each item. Texts are written in 10 languages.
 
 ## Updates
 
@@ -201,7 +201,7 @@ Ideas only, nothing is promised:
 - An optional "vegan" setting for people who also want to avoid leather, wool and silk
 - Handling of coated or printed materials (e.g. a polyurethane coating)
 - A phone version, since many people shop on their phone
-- More shops for "find for me" (Massimo Dutti, Pull&Bear …) and a search across several shops at once
+- More shops for "ask and it finds" (Massimo Dutti, Pull&Bear …) and a search across several shops at once
 - A gentle "will you wear this 30 times?" reminder on the card
 - A footprint estimate, **only if** two independent sources agree on a ranking
 
